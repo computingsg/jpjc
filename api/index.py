@@ -1,5 +1,6 @@
 import json
 import os
+import secrets
 from functools import wraps
 
 from flask import Flask, jsonify, request, session
@@ -30,7 +31,9 @@ def parse_modules():
 
 def create_app():
     app = Flask(__name__)
-    app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "dev-secret-key-change-me")
+    # The key signs the sign-in cookie. Without SECRET_KEY, use a random one: people are signed out whenever the
+    # server restarts, but nobody can make a cookie of their own.
+    app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "").strip() or secrets.token_hex(32)
     app.config["JSON_SORT_KEYS"] = False
     app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024  # reject request bodies over 1 MB
     app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -147,7 +150,11 @@ def create_app():
         user_id = session.get("user_id")
         if not user_id:
             return None
-        return get_user_by_id(user_id)
+        user = get_user_by_id(user_id)
+        # Go by the list as it is now, so that a teacher taken off it loses access at once, not at their next sign-in.
+        if user and user["role"] == "teacher" and user["email"] not in teacher_allowlist:
+            user["role"] = "student"
+        return user
 
     def login_required(handler):
         @wraps(handler)
@@ -220,6 +227,8 @@ def create_app():
             raise ValueError("Invalid Google token issuer.")
         if not token_payload.get("email"):
             raise ValueError("Google account email is missing.")
+        if token_payload.get("email_verified") is not True:
+            raise ValueError("Google has not verified this email address.")
 
         user = upsert_user(token_payload)
         session.clear()
